@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Fills Google Forms from your saved profile. You review and submit.",
   "permissions": ["storage"],
+  "host_permissions": ["https://generativelanguage.googleapis.com/*"],
   "action": { "default_popup": "popup.html" },
   "content_scripts": [
     { "matches": ["https://docs.google.com/forms/*"], "js": ["content.js"] }

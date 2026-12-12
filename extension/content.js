@@ -1,5 +1,7 @@
 // Order matters: specific rules come before general ones.
 const RULES = [
+  ["fatherName", /father.*name|name.*father/],
+  ["motherName", /mother.*name|name.*mother/],
   ["resumeLink", /\b(resume|cv)\b/],
   ["github", /github/],
   ["linkedin", /linked ?in/],
@@ -18,9 +20,7 @@ const RULES = [
   ["branch", /branch|speciali[sz]ation|department|stream/],
   ["skills", /\bskills\b/],
   ["city", /\bcity\b|current location/],
-  ["fullName", /^(your |full |candidate('s)? |student('s)? |applicant('s)? )?name\b/],
-  ["fatherName", /father.*name|name.*father/],
-  ["motherName", /mother.*name|name.*mother/]
+  ["fullName", /^(your |full |candidate('s)? |student('s)? |applicant('s)? )?name\b/]
 ];
 
 // Questions about someone else, or a different value than the one stored.
