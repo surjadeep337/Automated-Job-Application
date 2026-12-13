@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { ProfileModule } from './profile/profile.module';
+import { ResumeModule } from './resume/resume.module';
 import { User } from './users/user.entity';
 import { Profile } from './profile/profile.entity';
 import { HealthController } from './health.controller';
@@ -27,6 +28,7 @@ import { HealthController } from './health.controller';
     }),
     AuthModule,
     ProfileModule,
+    ResumeModule,
   ],
   controllers: [HealthController],
 })

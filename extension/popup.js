@@ -1,86 +1,178 @@
-const SAMPLE = {
-  fullName: "Your Name",
-  fatherName: "",
-  motherName: "",
-  email: "you@example.com",
-  phone: "9999999999",
-  regNo: "",
-  college: "VIT Vellore",
-  degree: "B.Tech",
-  branch: "CSE",
-  gradYear: "",
-  cgpa: "",
-  tenth: "",
-  twelfth: "",
-  dob: "",
-  gender: "",
-  city: "",
-  github: "",
-  linkedin: "",
-  portfolio: "",
-  resumeLink: "",
-  skills: ""
-};
+const KEYS = [
+  "fullName", "fatherName", "motherName", "email", "phone", "regNo", "college",
+  "degree", "branch", "gradYear", "cgpa", "tenth", "twelfth", "dob", "gender",
+  "city", "github", "linkedin", "portfolio", "resumeLink", "skills"
+];
+const BLANK = Object.fromEntries(KEYS.map(k => [k, ""]));
+const DEFAULT_API = "http://localhost:3000";
 
-const box = document.getElementById("profile");
-const status = document.getElementById("status");
+const $ = id => document.getElementById(id);
+const box = $("profile");
+const status = $("status");
+const say = msg => { status.textContent = msg; };
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
-const keyInput = document.getElementById("apiKey");
-const modelInput = document.getElementById("model");
+let state = { apiUrl: DEFAULT_API, token: "", email: "" };
 
-chrome.storage.local.get(["profile", "apiKey", "model"], ({ profile, apiKey, model }) => {
-  box.value = JSON.stringify({ ...SAMPLE, ...profile }, null, 2);
-  keyInput.value = apiKey || "";
-  modelInput.value = model || DEFAULT_MODEL;
-});
+async function setState(patch) {
+  state = { ...state, ...patch };
+  await chrome.storage.local.set(patch);
+  render();
+}
 
-async function save() {
+function render() {
+  const logged = Boolean(state.token);
+  $("authBox").hidden = logged;
+  $("userBox").hidden = !logged;
+  $("who").textContent = state.email;
+  $("apiUrl").value = state.apiUrl;
+}
+
+function readBox() {
   try {
-    const profile = JSON.parse(box.value);
-    await chrome.storage.local.set({ profile });
-    status.textContent = "Saved.";
-    return profile;
+    return JSON.parse(box.value);
   } catch (e) {
-    status.textContent = "Invalid JSON: " + e.message;
+    say("Invalid profile JSON: " + e.message);
     return null;
   }
 }
 
-document.getElementById("save").onclick = save;
+function writeBox(profile) {
+  box.value = JSON.stringify(profile, null, 2);
+}
 
-document.getElementById("fill").onclick = async () => {
-  const profile = await save();
+async function api(path, { method = "GET", body } = {}) {
+  const base = state.apiUrl.trim().replace(/\/+$/, "");
+  let res;
+  try {
+    res = await fetch(base + path, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(state.token ? { Authorization: "Bearer " + state.token } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+  } catch {
+    throw new Error(`Cannot reach the backend at ${base}. Is it running?`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.token) {
+    await setState({ token: "", email: "" });
+    throw new Error("Session expired. Log in again.");
+  }
+  if (!res.ok) {
+    const m = data.message;
+    throw new Error(Array.isArray(m) ? m.join(", ") : m || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+async function saveLocal() {
+  const profile = readBox();
+  if (profile) await chrome.storage.local.set({ profile });
+  return profile;
+}
+
+async function authenticate(kind) {
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (!email || !password) return say("Enter your email and password.");
+  await setState({ apiUrl: $("apiUrl").value.trim() || DEFAULT_API });
+  say(kind === "register" ? "Creating account..." : "Logging in...");
+  try {
+    const { accessToken } = await api(`/auth/${kind}`, { method: "POST", body: { email, password } });
+    await setState({ token: accessToken, email: email.toLowerCase() });
+    $("password").value = "";
+    await loadFromServer(true);
+  } catch (e) {
+    say(e.message);
+  }
+}
+
+async function loadFromServer(afterLogin = false) {
+  if (!state.token) return say("Log in first.");
+  try {
+    const server = await api("/profile");
+    const filled = Object.fromEntries(Object.entries(server).filter(([, v]) => v));
+    const current = readBox() || BLANK;
+    writeBox({ ...current, ...filled });
+    await saveLocal();
+    say(
+      Object.keys(filled).length
+        ? `Loaded ${Object.keys(filled).length} fields from the server.`
+        : afterLogin
+          ? "Logged in. Your server profile is empty; click Save profile to upload this one."
+          : "Your server profile is empty."
+    );
+  } catch (e) {
+    say(e.message);
+  }
+}
+
+async function saveProfile() {
+  const profile = await saveLocal();
+  if (!profile) return null;
+  if (!state.token) {
+    say("Saved on this browser only. Log in to also save it on the server.");
+    return profile;
+  }
+  try {
+    await api("/profile", { method: "PUT", body: profile });
+    say("Saved on this browser and on the server.");
+  } catch (e) {
+    say("Saved locally, but not on the server: " + e.message);
+  }
+  return profile;
+}
+
+async function readResume() {
+  const file = $("resume").files[0];
+  if (!state.token) return say("Log in first. Resume reading runs on your backend.");
+  if (!file) return say("Choose your resume PDF first.");
+  if (file.size > 10 * 1024 * 1024) return say("PDF is too big (max 10 MB).");
+  const existing = readBox();
+  if (!existing) return;
+
+  say("Reading resume...");
+  try {
+    const parsed = await api("/resume/parse", {
+      method: "POST",
+      body: { pdfBase64: await fileToBase64(file) }
+    });
+    const { profile, added } = mergeProfile(existing, parsed);
+    writeBox(profile);
+    say(`Filled ${added} empty fields from your resume. Check them, then Save profile.`);
+  } catch (e) {
+    say("Failed: " + e.message);
+  }
+}
+
+async function fillForm() {
+  const profile = await saveLocal();
   if (!profile) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   try {
     const res = await chrome.tabs.sendMessage(tab.id, { type: "FILL", profile });
-    status.textContent = `Filled ${res.filled}. Check ${res.skipped} highlighted, then submit.`;
+    say(`Filled ${res.filled}. Check ${res.skipped} highlighted, then submit.`);
   } catch {
-    status.textContent = "Open a Google Form (reload it once after installing).";
+    say("Open a Google Form (reload it once after installing).");
   }
-};
+}
 
-document.getElementById("read").onclick = async () => {
-  const file = document.getElementById("resume").files[0];
-  const apiKey = keyInput.value.trim();
-  const model = modelInput.value.trim() || DEFAULT_MODEL;
-  if (!apiKey) return (status.textContent = "Paste your Gemini API key first.");
-  if (!file) return (status.textContent = "Choose your resume PDF first.");
-  if (file.size > 15 * 1024 * 1024) return (status.textContent = "PDF is too big (max 15 MB).");
+$("login").onclick = () => authenticate("login");
+$("register").onclick = () => authenticate("register");
+$("logout").onclick = async () => { await setState({ token: "", email: "" }); say("Logged out."); };
+$("save").onclick = saveProfile;
+$("load").onclick = () => loadFromServer(false);
+$("read").onclick = readResume;
+$("fill").onclick = fillForm;
 
-  let existing;
-  try { existing = JSON.parse(box.value); }
-  catch (e) { return (status.textContent = "Fix the profile JSON first: " + e.message); }
-
-  status.textContent = "Reading resume...";
-  try {
-    await chrome.storage.local.set({ apiKey, model });
-    const text = await callAI({ apiKey, model, pdfBase64: await fileToBase64(file) });
-    const { profile, added } = mergeProfile(existing, parseResponse(text));
-    box.value = JSON.stringify(profile, null, 2);
-    status.textContent = `Filled ${added} empty fields from your resume. Check them, then Save profile.`;
-  } catch (e) {
-    status.textContent = "Failed: " + e.message;
-  }
-};
+chrome.storage.local.get(["profile", "apiUrl", "token", "email"], stored => {
+  state = {
+    apiUrl: stored.apiUrl || DEFAULT_API,
+    token: stored.token || "",
+    email: stored.email || ""
+  };
+  writeBox({ ...BLANK, ...stored.profile });
+  render();
+});

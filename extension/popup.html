@@ -5,24 +5,40 @@
   <style>
     body { width: 380px; font: 13px system-ui; margin: 12px; }
     h4 { margin: 14px 0 6px; }
-    textarea { width: 100%; height: 260px; font: 12px monospace; box-sizing: border-box; }
-    input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 4px; margin-bottom: 6px; }
-    button { margin-top: 6px; padding: 6px 12px; }
+    textarea { width: 100%; height: 240px; font: 12px monospace; box-sizing: border-box; }
+    input[type=text], input[type=email], input[type=password] { width: 100%; box-sizing: border-box; padding: 4px; margin-bottom: 6px; }
+    button { margin: 6px 6px 0 0; padding: 6px 12px; }
     .note { color: #666; font-size: 11px; }
     #status { min-height: 1.4em; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
-  <h4>1. Read my resume (optional)</h4>
-  <input type="password" id="apiKey" placeholder="Gemini API key">
-  <input type="text" id="model" placeholder="Model name">
+  <h4>1. Account</h4>
+  <div id="authBox">
+    <input type="email" id="email" placeholder="Email">
+    <input type="password" id="password" placeholder="Password (8+ characters)">
+    <button id="login">Log in</button>
+    <button id="register">Register</button>
+    <details>
+      <summary class="note">Backend address</summary>
+      <input type="text" id="apiUrl" placeholder="http://localhost:3000">
+    </details>
+  </div>
+  <div id="userBox" hidden>
+    Logged in as <b id="who"></b>
+    <button id="logout">Log out</button>
+  </div>
+
+  <h4>2. Read my resume</h4>
   <input type="file" id="resume" accept="application/pdf">
   <button id="read">Read resume</button>
-  <p class="note">Your PDF is sent to Google's Gemini to read it. Your key stays in this browser.</p>
+  <p class="note">Your PDF is sent to your backend, which asks Google's Gemini to read it.</p>
 
-  <h4>2. Your profile</h4>
+  <h4>3. Your profile</h4>
   <textarea id="profile" spellcheck="false"></textarea>
   <button id="save">Save profile</button>
+  <button id="load">Load from server</button>
   <button id="fill">Fill this form</button>
   <p id="status"></p>
 

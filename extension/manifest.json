@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Placement Autofill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fills Google Forms from your saved profile. You review and submit.",
   "permissions": ["storage"],
-  "host_permissions": ["https://generativelanguage.googleapis.com/*"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
   "action": { "default_popup": "popup.html" },
   "content_scripts": [
     { "matches": ["https://docs.google.com/forms/*"], "js": ["content.js"] }
