@@ -151,12 +151,35 @@ async function fillForm() {
   const profile = await saveLocal();
   if (!profile) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  let res;
   try {
-    const res = await chrome.tabs.sendMessage(tab.id, { type: "FILL", profile });
-    say(`Filled ${res.filled}. Check ${res.skipped} highlighted, then submit.`);
+    res = await chrome.tabs.sendMessage(tab.id, { type: "FILL", profile });
   } catch {
-    say("Open a Google Form (reload it once after installing).");
+    return say("Open a Google Form (reload it once after installing).");
   }
+
+  let ai = 0;
+  let note = "";
+  const useAi = $("useAi").checked;
+  await chrome.storage.local.set({ useAi });
+  if (res.unresolved.length && useAi) {
+    if (!state.token) {
+      note = " Log in to let AI help with the other questions.";
+    } else {
+      say(`Asking AI about ${res.unresolved.length} other questions...`);
+      try {
+        const { answers } = await api("/fields/answer", {
+          method: "POST",
+          body: { profile, questions: res.unresolved }
+        });
+        ai = (await chrome.tabs.sendMessage(tab.id, { type: "APPLY", answers })).applied;
+      } catch (e) {
+        note = " AI step failed: " + e.message;
+      }
+    }
+  }
+  const left = res.skipped - ai;
+  say(`Rules filled ${res.filled}, AI filled ${ai} (blue: check them). ${left} left for you (yellow).${note}`);
 }
 
 $("login").onclick = () => authenticate("login");
@@ -167,7 +190,8 @@ $("load").onclick = () => loadFromServer(false);
 $("read").onclick = readResume;
 $("fill").onclick = fillForm;
 
-chrome.storage.local.get(["profile", "apiUrl", "token", "email"], stored => {
+chrome.storage.local.get(["profile", "apiUrl", "token", "email", "useAi"], stored => {
+  $("useAi").checked = stored.useAi !== false;
   state = {
     apiUrl: stored.apiUrl || DEFAULT_API,
     token: stored.token || "",

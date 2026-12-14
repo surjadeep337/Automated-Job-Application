@@ -23,18 +23,25 @@ const RULES = [
   ["fullName", /^(your |full |candidate('s)? |student('s)? |applicant('s)? )?name\b/]
 ];
 
-// Questions about someone else, or a different value than the one stored.
+// Never filled by anything: questions about someone else or a different value.
 const NEVER = /guardian|parent|referee|reference|emergency|alternate|backlog/;
 
-function keyFor(title) {
+// Never filled and never sent to the AI: the user must answer these personally.
+const SENSITIVE = /caste|religio|disab|handicap|ethnic|\brace\b|salary|\bctc\b|compensation|income|visa|sponsor|work (authori[sz]ation|permit)|criminal|convict|arrest|police|aadhaar|aadhar|passport|bank|ifsc|medical|health|pregnan|marital|political/;
+
+const COLORS = { rule: "#1a7f37", ai: "#0969da", todo: "#d29922" };
+
+function classify(title) {
   const t = title.toLowerCase().replace(/\*/g, "").replace(/\s+/g, " ").trim();
-  if (NEVER.test(t)) return null;
+  if (NEVER.test(t) || SENSITIVE.test(t)) return { kind: "blocked" };
   const rule = RULES.find(([, re]) => re.test(t));
-  return rule ? rule[0] : null;
+  return rule ? { kind: "rule", key: rule[0] } : { kind: "unknown" };
 }
 
 const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const TEXT_INPUTS =
+  "input[type=text], input[type=email], input[type=url], input[type=number], input[type=tel]";
 
 function setValue(el, value) {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
@@ -44,10 +51,30 @@ function setValue(el, value) {
   el.dispatchEvent(new Event("blur", { bubbles: true }));
 }
 
+// What kind of question is this, and what can the AI choose from?
+function describe(item) {
+  if (item.querySelector("textarea")) return { type: "paragraph", options: [] };
+  if (item.querySelector(TEXT_INPUTS)) return { type: "text", options: [] };
+  const radios = [...item.querySelectorAll("[role=radio]")];
+  if (radios.length) {
+    const options = radios.map(r => r.dataset.value || r.getAttribute("aria-label") || "").filter(Boolean);
+    return options.length ? { type: "choice", options } : null;
+  }
+  const list = item.querySelector("[role=listbox]");
+  if (list) {
+    const options = [...list.querySelectorAll("[role=option]")].map(o => o.dataset.value || "").filter(Boolean);
+    return options.length ? { type: "dropdown", options } : null;
+  }
+  return null; // checkboxes, grids, uploads, dates: do these by hand
+}
+
+function isEmpty(item) {
+  const field = item.querySelector(`textarea, ${TEXT_INPUTS}`);
+  return !field || !field.value;
+}
+
 async function fillQuestion(item, value) {
-  const field = item.querySelector(
-    "textarea, input[type=text], input[type=email], input[type=url], input[type=number], input[type=tel], input[type=date]"
-  );
+  const field = item.querySelector(`textarea, ${TEXT_INPUTS}, input[type=date]`);
   if (field) {
     if (field.value) return true; // keep what the user typed
     setValue(field, value);
@@ -72,27 +99,73 @@ async function fillQuestion(item, value) {
     return Boolean(hit);
   }
 
-  return false; // file uploads, checkboxes, grids: do these by hand
+  return false;
 }
+
+function mark(item, color, note) {
+  item.style.outline = `2px solid ${color}`;
+  if (note) item.title = note;
+}
+
+// Questions the rules did not recognise, waiting for the AI: id -> {item, type, options}
+let pending = new Map();
 
 async function fillForm(profile) {
   let filled = 0, skipped = 0;
+  const unresolved = [];
+  pending = new Map();
+  let id = 0;
+
   for (const item of document.querySelectorAll("div[role=listitem]")) {
     const heading = item.querySelector("[role=heading]");
     if (!heading) continue;
-    const key = keyFor(heading.textContent);
-    const value = key && String(profile[key] ?? "").trim();
-    const ok = value ? await fillQuestion(item, value) : false;
-    item.style.outline = ok ? "2px solid #1a7f37" : "2px solid #d29922";
-    ok ? filled++ : skipped++;
+    const title = heading.textContent.replace(/\s*\*\s*$/, "").trim();
+    const cls = classify(title);
+
+    if (cls.kind === "rule") {
+      const value = String(profile[cls.key] ?? "").trim();
+      const ok = value ? await fillQuestion(item, value) : false;
+      mark(item, ok ? COLORS.rule : COLORS.todo);
+      ok ? filled++ : skipped++;
+      continue;
+    }
+
+    mark(item, COLORS.todo);
+    skipped++;
+    if (cls.kind === "unknown" && isEmpty(item)) {
+      const d = describe(item);
+      if (d) {
+        id++;
+        pending.set(id, { item, ...d });
+        unresolved.push({ id, title, type: d.type, options: d.options });
+      }
+    }
   }
-  return { filled, skipped };
+  return { filled, skipped, unresolved };
+}
+
+async function applyAnswers(answers) {
+  let applied = 0;
+  for (const a of answers || []) {
+    const p = pending.get(a.id);
+    if (!p || typeof a.value !== "string" || !a.value) continue;
+    let value = a.value;
+    if (p.type === "choice" || p.type === "dropdown") {
+      const hit = p.options.find(o => norm(o) === norm(value));
+      if (!hit) continue;
+      value = hit;
+    }
+    if (await fillQuestion(p.item, value)) {
+      mark(p.item, COLORS.ai, "Filled by AI. Please check this answer.");
+      applied++;
+    }
+  }
+  return { applied };
 }
 
 if (globalThis.chrome?.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-    if (msg.type !== "FILL") return;
-    fillForm(msg.profile).then(reply);
-    return true;
+    if (msg.type === "FILL") { fillForm(msg.profile).then(reply); return true; }
+    if (msg.type === "APPLY") { applyAnswers(msg.answers).then(reply); return true; }
   });
 }
